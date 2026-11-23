@@ -1,0 +1,14 @@
+# 배포 대상이 아닌 보관 폴더 (기획서, 이미지 가공·검사 도구)
+_backup/
+
+# 도구를 잠시 꺼내 쓸 때 생기는 폴더
+tools/
+
+# 운영체제가 만드는 파일
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 편집기·배포 도구 설정
+.vscode/
+.vercel/
