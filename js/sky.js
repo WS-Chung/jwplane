@@ -16,6 +16,7 @@
   const INFO = window.SKY_INFO;
   const MAP = window.SKY_MAP;
   const COUNTRIES = window.SKY_COUNTRIES;
+  const CITIES = window.SKY_CITIES;
   const INTERVAL = 3;       // 한반도를 볼 때 새로 고치는 간격(초)
   const SIZE_PER_M = 0.75;  // 지도 위 비행기 크기: 실제 1m = 0.75px (A380 57px, 737 29px)
   const TRACE_FRESH_MS = 5 * 60000;
@@ -274,14 +275,17 @@
     };
     // 가장 큰 인천공항 이름은 비행기에 가려지지 않게 위에
     const airport = ([t, la, lo, , left]) => add(t === "인천공항" ? over : under, "airport", t, la, lo, "airport", [left ? -1 : 1, 0]);
-    // 자리를 먼저 잡는 차례: 아이가 아는 곳 → 큰 공항 → 나라 → 바다·섬 → 수도 → 작은 공항. 마지막 값 = 먼저 놓아 볼 방향
+    // 자리를 먼저 잡는 차례: 아이가 아는 곳 → 큰 공항 → 나라 → 바다·섬 → 수도 → 그 밖의 도시 → 작은 공항. 마지막 값 = 먼저 놓아 볼 방향
     if (level.near) {
       HOMES.forEach(([t, la, lo]) => add(over, "home", t, la, lo, "home", [1, 0]));
       AIRPORTS.filter((a) => a[3]).forEach(airport);
     }
     COUNTRIES.forEach(([name, la, lo]) => add(under, "sky-place land", name, la, lo, null, [0, 0]));
     if (level.seas) SEAS.forEach(([t, la, lo, kind]) => add(under, `sky-place ${kind}`, t, la, lo, kind === "isle" ? "isle" : null, [0, kind === "isle" ? 1 : 0]));
-    if (level.capitals) COUNTRIES.filter((c) => c[3]).forEach(([, , , t, la, lo]) => add(under, "airport capital", t, la, lo, "airport", [1, 0]));
+    if (level.capitals) {
+      COUNTRIES.filter((c) => c[3]).forEach(([, , , t, la, lo]) => add(under, "airport capital", t, la, lo, "airport", [1, 0]));
+      CITIES.forEach(([t, la, lo]) => add(under, "airport city", t, la, lo, "airport", [1, 0]));
+    }
     if (level.detail) AIRPORTS.filter((a) => !a[3]).forEach(airport);
     ui.labels.forEach((l) => { l.w = l.tag.offsetWidth; l.h = l.tag.offsetHeight; }); // 크기는 한 번만 잼
   }
