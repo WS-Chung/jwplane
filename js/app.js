@@ -1432,11 +1432,19 @@
 
   // 키보드 ← → 로도 넘기기
   document.addEventListener("keydown", (e) => {
-    if (!nav || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!nav || e.altKey || e.ctrlKey || e.metaKey || document.querySelector(".sky-overlay")) return;
     // nav.quiet: 넘기면 바로 착륙 소리가 나는 화면(크기 비교)은 딸깍 없이
     if (e.key === "ArrowRight") { e.preventDefault(); if (!nav.quiet) Sound.click(); nav.next(); }
     if (e.key === "ArrowLeft") { e.preventDefault(); if (!nav.quiet) Sound.click(); nav.prev(); }
   });
+
+  // 오른쪽 위 "하늘 지도": 보던 화면은 그대로 두고 지도 팝업(sky.js)을 위에 띄움
+  // 태블릿의 '뒤로'를 누르면 팝업만 닫히도록 방문 기록을 한 칸 넣어 둠
+  document.getElementById("sky-btn").addEventListener("click", () => {
+    history.pushState({ sky: true }, "");
+    window.SkyMap.open({ planeImg, onClose: () => { window.SkyMap.close(); history.back(); } });
+  });
+  window.addEventListener("popstate", () => window.SkyMap.close());
 
   Sound.init();
   window.addEventListener("hashchange", route);

@@ -44,8 +44,11 @@
   <header class="topbar">
     <a href="#/" class="home-btn" id="home-btn"><span class="home-emoji" aria-hidden="true">🏠</span><span class="home-label">처음부터 다시보기</span></a>
     <h1 id="page-title">하늘 친구들</h1>
-    <!-- 제목이 가운데에 오도록 오른쪽에 같은 폭의 빈 자리 -->
-    <span class="home-btn spacer" aria-hidden="true"><span class="home-emoji">🏠</span><span class="home-label">처음부터 다시보기</span></span>
+    <!-- 오른쪽 칸: 제목이 가운데에 오도록 왼쪽 버튼과 같은 폭의 빈 자리를 깔고, 그 오른쪽 끝에 "하늘 지도" 버튼 -->
+    <div class="top-right">
+      <span class="home-btn spacer" aria-hidden="true"><span class="home-emoji">🏠</span><span class="home-label">처음부터 다시보기</span></span>
+      <button type="button" class="home-btn sky-btn" id="sky-btn"><span class="home-emoji" aria-hidden="true">🗺️</span><span class="home-label">하늘 지도</span></button>
+    </div>
   </header>
 
   <main id="app" tabindex="-1"></main>
@@ -54,6 +57,9 @@
   <script src="js/data/planes.js"></script>
   <script src="js/data/jobs.js"></script>
   <script src="js/image-meta.js"></script>
+  <script src="js/data/sky-map.js"></script>
+  <script src="js/data/sky-info.js"></script>
+  <script src="js/sky.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

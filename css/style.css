@@ -31,6 +31,7 @@
   --c-marshaller: #1976d2;  /* 항공 유도원: 조종사 하늘색과 관제사 남색 사이의 선명한 파랑 (카드도 그 사이) */
   --c-controller: #283593;  /* 남 */
   --c-mechanic: #8e24aa;    /* 보 */
+  --c-sky: #00897b;         /* 지금 우리 하늘 (청록) */
   --topbar-h: 72px;
 }
 
@@ -108,6 +109,9 @@ button, a { font-family: inherit; color: inherit; }
 .home-btn .home-emoji { font-size: 30px; line-height: 1; }
 .home-btn .home-label { font-size: 19px; }
 .home-btn.spacer { visibility: hidden; box-shadow: none; }
+.top-right { flex: none; display: grid; justify-items: end; }
+.top-right > * { grid-area: 1 / 1; }
+.sky-btn { border: none; cursor: pointer; }
 
 main { padding: 12px clamp(12px, 3vw, 36px) 40px; }
 #app:focus, #app:focus-visible { outline: none; } /* 화면 바뀔 때 옮겨 온 초점 테두리는 숨김 */
@@ -617,6 +621,85 @@ main:has(> .gallery) { padding-bottom: 12px; }
 .credits table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .credits th, .credits td { border-bottom: 1px solid #e3e9f0; padding: 6px 8px; text-align: left; vertical-align: top; }
 .credits img { width: 120px; height: 60px; object-fit: contain; background: #eaf6ff; border-radius: 8px; }
+
+/* ── 지금 우리 하늘 (지도 팝업) ──────────── */
+.sky-overlay {
+  position: fixed; inset: 0; z-index: 40; display: flex; justify-content: center;
+  padding: clamp(6px, 1.5vmin, 18px); background: rgba(20, 40, 70, 0.55);
+}
+.sky-popup {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 1300px; min-height: 0;
+  padding: clamp(10px, 1.6vmin, 18px); border-radius: var(--radius); background: #f4fbff; box-shadow: var(--shadow);
+  animation: pop 0.3s ease-out;
+}
+.sky-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sky-head h2 { margin: 0; font-size: clamp(24px, 3.4vmin, 34px); font-weight: normal; line-height: 1.2; }
+.sky-status { margin: 2px 0 0; font-size: clamp(15px, 2.2vmin, 19px); color: var(--ink-soft); }
+.sky-close, .sky-view {
+  border: none; border-radius: 999px; background: #fff; box-shadow: var(--shadow);
+  font-family: inherit; color: var(--ink); cursor: pointer;
+}
+.sky-close { flex: none; min-height: 52px; padding: 0 20px; font-size: 21px; }
+.sky-view { min-height: 44px; padding: 0 16px; font-size: 18px; }
+.sky-view[aria-pressed="true"] { background: var(--c-sky); color: #fff; }
+
+.sky-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 360px); grid-template-rows: minmax(0, 1fr); gap: 12px; }
+.sky-left { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.sky-views { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.sky-mapbox { flex: 1; min-height: 0; container-type: size; display: flex; align-items: center; justify-content: center; }
+.sky-map {
+  position: relative; overflow: hidden; width: min(100cqw, 100cqh); aspect-ratio: 1;
+  border-radius: 18px; background: #bfe3fb; cursor: pointer; touch-action: manipulation; user-select: none;
+}
+.sky-map > svg { display: block; width: 100%; height: 100%; }
+.sky-land { stroke: #7fa8bf; stroke-width: 1; vector-effect: non-scaling-stroke; fill: #e9ecdf; }
+.sky-land.kr { fill: #fff3b8; stroke: #c49a1f; stroke-width: 1.5; }
+.sky-labels, .sky-planes { position: absolute; inset: 0; pointer-events: none; }
+.sky-place { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: 17px; color: #7a8260; }
+.sky-place.sea { color: #3c82b5; }
+.sky-place.isle { font-size: 14px; color: #8a6a10; }
+.sky-place.isle::before { content: ""; display: block; width: 6px; height: 6px; margin: 0 auto 1px; border-radius: 50%; background: #c49a1f; }
+.sky-airport { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--ink); border: 1.5px solid #fff; }
+.sky-airport b {
+  position: absolute; left: 8px; top: 3px; white-space: nowrap; font-weight: normal; font-size: 13px;
+  padding: 0 5px; border-radius: 6px; background: rgba(255, 255, 255, 0.8);
+}
+.sky-airport.left b { left: auto; right: 8px; }
+.sky-plane {
+  position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; padding: 2px;
+  border: none; border-radius: 50%; background: transparent; pointer-events: auto; cursor: pointer;
+  transition: left 1.2s ease, top 1.2s ease;
+}
+.sky-planes.jump .sky-plane { transition: none; }
+.sky-plane svg { display: block; width: 100%; height: 100%; fill: var(--airline); stroke: #fff; stroke-width: 1.4; paint-order: stroke; }
+.sky-plane.on { z-index: 2; width: 54px; height: 54px; margin: -27px 0 0 -27px; background: rgba(255, 255, 255, 0.75); box-shadow: 0 0 0 4px #ffb300; }
+
+.sky-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.sky-card { padding: 12px 14px; border-radius: 18px; background: #fff; box-shadow: 0 2px 10px rgba(30, 70, 120, 0.12); }
+.sky-hint { margin: 24px 0; text-align: center; font-size: 22px; line-height: 1.5; }
+.sky-hint span { display: block; font-size: 52px; }
+.sky-photo { text-align: center; }
+.sky-photo .crop { --box-h: 96px; }
+.sky-photo small { display: block; margin-top: 4px; font-size: 13px; color: var(--ink-soft); }
+.sky-noph { font-size: 64px; }
+.sky-card h3 { margin: 8px 0 6px; padding-bottom: 6px; border-bottom: 6px solid var(--airline); font-size: 24px; font-weight: normal; }
+.sky-card h3 span { white-space: nowrap; color: var(--ink-soft); }
+.sky-card dl { margin: 0; }
+.sky-card dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; border-bottom: 1px solid #e3e9f0; }
+.sky-card dt { flex: none; font-size: 16px; color: var(--ink-soft); }
+.sky-card dt small { font-size: 12px; }
+.sky-card dd { margin: 0; text-align: right; font-size: 20px; }
+.sky-note { margin: 8px 0 0; font-size: 13px; color: var(--ink-soft); }
+.sky-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 4px 6px; list-style: none; font-size: 15px; }
+.sky-legend li { display: flex; align-items: center; gap: 5px; }
+.sky-legend i { width: 13px; height: 13px; border-radius: 50%; }
+.sky-legend b { font-weight: normal; color: var(--ink-soft); }
+.sky-source { margin: 0; text-align: center; font-size: 12px; color: var(--ink-soft); }
+
+/* 태블릿을 세로로 들면: 지도 위, 비행기 정보 아래 */
+@media (orientation: portrait) {
+  .sky-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr); }
+}
 
 /* ── 작은 화면 ───────────────────────────── */
 @media (max-width: 760px) {
