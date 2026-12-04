@@ -284,7 +284,7 @@
     if (level.seas) SEAS.forEach(([t, la, lo, kind]) => add(under, `sky-place ${kind}`, t, la, lo, kind === "isle" ? "isle" : null, [0, kind === "isle" ? 1 : 0]));
     if (level.capitals) {
       COUNTRIES.filter((c) => c[3]).forEach(([, , , t, la, lo]) => add(under, "airport capital", t, la, lo, "airport", [1, 0]));
-      CITIES.forEach(([t, la, lo]) => add(under, "airport city", t, la, lo, "airport", [1, 0]));
+      CITIES.forEach(([t, la, lo, first = [1, 0]]) => add(under, "airport city", t, la, lo, "airport", first));
     }
     if (level.detail) AIRPORTS.filter((a) => !a[3]).forEach(airport);
     ui.labels.forEach((l) => { l.w = l.tag.offsetWidth; l.h = l.tag.offsetHeight; }); // 크기는 한 번만 잼
