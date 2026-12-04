@@ -1,10 +1,21 @@
 /*
-  지금 대한민국 부근을 날고 있는 우리나라 등록 비행기의 위치 (Vercel 서버 함수, GET /api/flights)
+  지금 날고 있는 우리나라 등록 비행기의 위치 (Vercel 서버 함수)
+    GET /api/flights                          한반도 둘레
+    GET /api/flights?lat=50&lon=8.5&dist=250  그 곳 둘레 (해리, 250까지)
+    GET /api/flights?group=0                  전 세계: 국적기 고유번호 목록(_fleet.js)의 한 묶음
   - 비행기 위치를 알려 주는 곳들은 웹페이지에서 바로 읽을 수 없어서 이 함수가 대신 받아 와요.
   - 먼저 adsb.fi (개인·비상업용, 출처 표시와 링크 필요), 안 되면 adsb.lol (ODbL) 에서 받아요.
   - 열쇠(API 키)는 필요 없어요.
 */
 "use strict";
+
+const FLEET = require("./_fleet.js");
+const BATCH = 150;                        // 한 번에 묻는 고유번호 수
+const GROUPS = Math.ceil(FLEET.length / BATCH);
+const FI = "https://opendata.adsb.fi/api";
+const GAP_MS = 1050;                      // adsb.fi 는 1초에 1번까지
+const extras = new Map();                 // 둘레·묶음 요청의 마지막 답
+let nextSlot = 0;
 
 // 중심(위도 36, 경도 127.8)에서 250해리(약 460km) 안
 const AREA = "lat/36/lon/127.8/dist/250";
@@ -30,6 +41,11 @@ const isFlying = (a) =>
 const num = (v) => (typeof v === "number" ? v : null);
 
 async function load(source) {
+  if (source.url.startsWith(FI)) { // 같은 제공처에는 1초에 한 번만
+    const at = Math.max(Date.now(), nextSlot);
+    nextSlot = at + GAP_MS;
+    if (at > Date.now()) await new Promise((done) => setTimeout(done, at - Date.now()));
+  }
   const r = await fetch(source.url, {
     headers: { Accept: "application/json", "User-Agent": "sky-friends-family-page" },
     signal: AbortSignal.timeout(4500), // 두 곳을 차례로 물어도 10초 안에 끝나게
@@ -42,6 +58,7 @@ async function load(source) {
     source: source.name,
     home: source.home,
     interval: source.interval,
+    groups: GROUPS,
     time: Date.now(),
     flights: list.filter((a) => isKorean(a) && isFlying(a)).map((a) => ({
       hex: a.hex,
@@ -63,7 +80,44 @@ function send(res, status, body, cacheControl) {
   res.end(JSON.stringify(body));
 }
 
+// 둘레·묶음 요청의 주소. 그런 요청이 아니면 null, 값이 이상하면 false
+function extraRequest(url) {
+  const q = new URL(url || "/", "http://local").searchParams;
+  if (q.has("group")) {
+    const n = Number(q.get("group"));
+    if (!Number.isInteger(n) || n < 0 || n >= GROUPS) return false;
+    return { key: `group ${n}`, url: `${FI}/v2/hex/${FLEET.slice(n * BATCH, (n + 1) * BATCH).join(",")}` };
+  }
+  if (!q.has("lat") && !q.has("lon")) return null;
+  const [lat, lon, dist] = ["lat", "lon", "dist"].map((k) => (q.get(k) ? Number(q.get(k)) : NaN));
+  if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && dist > 0)) return false;
+  const half = (v) => Math.round(v * 2) / 2; // 비슷한 곳은 같은 답을 씀
+  const path = `lat/${half(lat)}/lon/${half(lon)}/dist/${Math.min(250, Math.ceil(dist / 25) * 25)}`;
+  return { key: path, url: `${FI}/v3/${path}` };
+}
+
+// 전 세계를 볼 때의 요청: 예비 제공처의 하루 횟수는 쓰지 않음
+async function extra(ask, res) {
+  const reply = (body) => send(res, 200, body, "public, max-age=0, s-maxage=4");
+  const hit = extras.get(ask.key);
+  if (hit && Date.now() - hit.time < 4000) return reply(hit);
+  if (Date.now() < restUntil) return send(res, 503, { error: "잠시 쉬는 중" }, "no-store");
+  try {
+    const body = await load({ ...MAIN, url: ask.url });
+    if (extras.size > 100) extras.clear();
+    extras.set(ask.key, body);
+    return reply(body);
+  } catch (e) {
+    restUntil = Date.now() + REST_MS;
+    return send(res, 502, { error: "비행기 정보를 가져오지 못했어요", tried: [{ source: MAIN.name, error: String(e.message || e) }] }, "no-store");
+  }
+}
+
 module.exports = async function handler(req, res) {
+  const ask = extraRequest(req.url);
+  if (ask === false) return send(res, 400, { error: "잘못된 요청" }, "no-store");
+  if (ask) return extra(ask, res);
+
   const reply = (body, cdn) => send(res, 200, body, `public, max-age=0, s-maxage=${cdn}`);
   const recent = (source, ms) => {
     const body = last.get(source.name);
