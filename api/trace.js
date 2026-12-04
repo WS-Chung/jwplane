@@ -14,12 +14,15 @@ const GAP_DRAW = 3 * 60;     // 이보다 오래 끊긴 곳은 지도에서 점�
 const SPACING_KM = 2;        // 점을 이 간격으로 솎음
 const cache = new Map();     // hex+callsign → { at, body }
 
-async function load(kind, hex) {
+async function load(kind, hex, quota) {
   const r = await fetch(`${BASE}/${kind}/${hex}`, {
     headers: { Accept: "application/json", "User-Agent": "sky-friends-family-page" },
     signal: AbortSignal.timeout(4500),
   });
+  const left = r.headers.get("x-ratelimit-remaining"); // 오늘 남은 횟수
+  if (left !== null) quota.remaining = Number(left);
   if (r.status === 404) return [];
+  if (r.status === 429) quota.used = true;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   let buf = Buffer.from(await r.arrayBuffer());
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf); // 압축된 채로 올 때
@@ -82,17 +85,19 @@ const merge = (a, b) => {
 async function trace(hex, callsign) {
   // 짧은 비행은 recent 만으로 충분. 시작이 안 보일 때만 full 도 받아서 하루 사용 횟수를 아낌
   const errors = [];
-  const safe = (kind) => load(kind, hex).catch((e) => { errors.push(`${kind}: ${e.message || e}`); return []; });
+  const quota = { remaining: null, used: false };
+  const safe = (kind) => load(kind, hex, quota).catch((e) => { errors.push(`${kind}: ${e.message || e}`); return []; });
   let points = await safe("recent");
   let flight = points.length ? currentFlight(points, callsign) : { start: 0, found: false };
   if (!flight.found) {
     points = merge(await safe("full"), points);
     if (points.length) flight = currentFlight(points, callsign);
   }
-  if (!points.length && errors.length) throw new Error(errors.join(", "));
+  if (!points.length && errors.length) throw Object.assign(new Error(errors.join(", ")), { used: quota.used });
   const mine = points.slice(flight.start);
   return {
     source: "adsb.lol",
+    remaining: quota.remaining, // adsb.lol 에 오늘 더 물어볼 수 있는 횟수
     end: mine.length ? mine[mine.length - 1][0] : 0,
     segments: toSegments(mine),
   };
@@ -125,6 +130,8 @@ module.exports = async function handler(req, res) {
     cache.set(key, { at: Date.now(), body });
     return send(res, 200, body, ok);
   } catch (e) {
-    return send(res, 502, { error: "지나온 길을 가져오지 못했어요", detail: String(e.message || e) }, "no-store");
+    const detail = String(e.message || e);
+    if (e.used) return send(res, 429, { error: "오늘 지나온 길 횟수를 다 썼어요", detail }, "public, max-age=0, s-maxage=60");
+    return send(res, 502, { error: "지나온 길을 가져오지 못했어요", detail }, "no-store");
   }
 };

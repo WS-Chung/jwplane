@@ -8,12 +8,14 @@
 
 // 중심(위도 36, 경도 127.8)에서 250해리(약 460km) 안
 const AREA = "lat/36/lon/127.8/dist/250";
-const SOURCES = [
-  { name: "adsb.fi", home: "https://adsb.fi", url: `https://opendata.adsb.fi/api/v3/${AREA}` },
-  { name: "adsb.lol", home: "https://adsb.lol", url: `https://api.adsb.lol/v2/${AREA}` },
-];
-const FRESH_MS = 15000;
-let cache = null; // { at, body }
+// interval: 지도가 다시 물어볼 간격(초), keep: 서버가 같은 답을 다시 쓰는 시간(ms)
+// adsb.fi 는 접속 주소당 1초에 1번까지, 예비인 adsb.lol 은 하루 500번까지(지나온 길과 함께 씀)라서 천천히
+const MAIN = { name: "adsb.fi", home: "https://adsb.fi", url: `https://opendata.adsb.fi/api/v3/${AREA}`, interval: 3, keep: 2000, cdn: 2 };
+const SPARE = { name: "adsb.lol", home: "https://adsb.lol", url: `https://api.adsb.lol/v2/${AREA}`, interval: 60, keep: 55000, cdn: 55 };
+const REST_MS = 15000;  // 주 제공처가 거절하면 이만큼 쉬었다가 다시
+const HOLD_MS = 30000;  // 잠깐 안 될 때는 조금 전 답으로 버팀 (예비 제공처의 하루 횟수를 아낌)
+const last = new Map(); // 제공처 이름 → 마지막 답
+let restUntil = 0;
 
 // 대한민국 등록기: 등록기호가 HL 로 시작하거나, 고유번호가 대한민국 몫(718000~71FFFF)
 function isKorean(a) {
@@ -39,6 +41,7 @@ async function load(source) {
   return {
     source: source.name,
     home: source.home,
+    interval: source.interval,
     time: Date.now(),
     flights: list.filter((a) => isKorean(a) && isFlying(a)).map((a) => ({
       hex: a.hex,
@@ -61,20 +64,34 @@ function send(res, status, body, cacheControl) {
 }
 
 module.exports = async function handler(req, res) {
-  // 여러 번 열어도 원본에는 자주 묻지 않도록 잠깐 기억해 둠
-  const ok = "public, max-age=0, s-maxage=20, stale-while-revalidate=20";
-  if (cache && Date.now() - cache.at < FRESH_MS) return send(res, 200, cache.body, ok);
-
+  const reply = (body, cdn) => send(res, 200, body, `public, max-age=0, s-maxage=${cdn}`);
+  const recent = (source, ms) => {
+    const body = last.get(source.name);
+    return body && Date.now() - body.time < ms ? body : null;
+  };
   const tried = [];
-  for (const source of SOURCES) {
+  const attempt = async (source) => {
     try {
       const body = await load(source);
-      cache = { at: Date.now(), body };
-      return send(res, 200, body, ok);
+      last.set(source.name, body);
+      return body;
     } catch (e) {
       tried.push({ source: source.name, error: String(e.message || e) });
+      return null;
     }
+  };
+
+  let body = recent(MAIN, MAIN.keep);
+  if (body) return reply(body, MAIN.cdn);
+  if (Date.now() >= restUntil) {
+    body = await attempt(MAIN);
+    if (body) return reply(body, MAIN.cdn);
+    restUntil = Date.now() + REST_MS;
   }
+  body = recent(MAIN, HOLD_MS);
+  if (body) return reply({ ...body, interval: 5 }, 5);
+  body = recent(SPARE, SPARE.keep) || await attempt(SPARE);
+  if (body) return reply(body, SPARE.cdn);
   // 어디서 왜 막혔는지 주소창에서 /api/flights 를 열어 확인할 수 있게 남김
   return send(res, 502, { error: "비행기 정보를 가져오지 못했어요", tried }, "no-store");
 };
