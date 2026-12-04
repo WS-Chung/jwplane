@@ -4,6 +4,7 @@
   - 지나온 길: /api/trace (서버 함수). 못 가져오면 지도를 연 뒤에 지난 곳만 그려요.
   - 출발지·도착지: Virtual Radar Server 공개 노선 자료 (CC0). 실제 오늘 노선과 다를 수 있어요.
   - 출발·도착 시간: 거리와 빠르기로 계산한 어림값 (공식 시간표가 아니에요. 아이가 보는 화면에는 설명을 적지 않음)
+  - 지도가 팝업을 가득 채우고, 버튼과 비행기 정보는 지도 위에 띄움. 빈 곳을 누르면 선택이 풀려요.
   - 지도 크게·작게: 마우스 휠, + − 버튼, 지도 위에서 두 손가락. 끌면 옮겨져요.
   - 새로 고침: 서버가 알려 주는 간격 (보통 3초, 예비 제공처일 때는 1분)
 */
@@ -16,9 +17,11 @@
   const SIZE_PER_M = 0.75;  // 지도 위 비행기 크기: 실제 1m = 0.75px (A380 57px, 737 29px)
   const TRACE_FRESH_MS = 5 * 60000;
   const GAP_SEC = 180;      // 이보다 오래 신호가 없었던 곳은 점선
-  const FULL = 1000;        // 지도 전체의 한 변 (지도 단위)
-  const MIN_SIZE = 90;      // 가장 크게 봤을 때 한 변 (약 85km)
-  const DETAIL_SIZE = 700;  // 이보다 크게 보면 작은 공항 이름도 보임
+  // 지도 단위: 비행기를 받아 오는 범위가 가로·세로 0~1000
+  const CORE = { x: 130, y: 140, w: 810, h: 780 }; // "전체" 보기에서 화면에 꽉 차게 담는 한반도 둘레
+  const MIN_SPAN = 90;      // 가장 크게 봤을 때 화면 짧은 쪽 (약 85km)
+  const WHOLE = 1000;       // 가장 작게 볼 때는 받아 오는 범위가 모두 보이게
+  const DETAIL_SPAN = 650;  // 이보다 크게 보면 작은 공항 이름도 보임
   const STEP = 1.6;         // + − 버튼 한 번에 커지는 비율
   // 노선 자료는 번호 앞의 0을 빼고 저장돼 있음 (KAL018 → KAL18)
   const ROUTE_URL = (callsign) => {
@@ -26,9 +29,9 @@
     return `https://vrs-standing-data.adsb.lol/routes/${cs.slice(0, 2)}/${cs}.json`;
   };
 
-  // 지도 보기: [이름, 중심 경도, 중심 위도, 한 변의 길이(지도 단위 0~1000)]
+  // 지도 보기: [이름, 중심 경도, 중심 위도, 화면 짧은 쪽에 담을 길이(지도 단위)]. 전체는 CORE
   const VIEWS = [
-    ["전체", 127.8, 36.0, FULL],
+    ["전체"],
     ["인천 근처", 126.6, 37.35, 270],
     ["부산 근처", 128.7, 35.3, 300],
     ["제주 근처", 126.8, 33.7, 300],
@@ -43,8 +46,8 @@
   ];
   // [글씨, 위도, 경도, 종류]
   const PLACES = [
-    ["대한민국", 36.45, 128.0, "land"], ["북한", 39.35, 126.5, "land"], ["중국", 39.6, 123.4, "land"],
-    ["일본", 34.35, 132.3, "land"], ["서해", 36.2, 124.1, "sea"], ["동해", 38.6, 130.2, "sea"],
+    ["대한민국", 36.45, 128.0, "land"], ["북한", 38.9, 126.4, "land"], ["중국", 38.9, 122.9, "land"],
+    ["일본", 34.25, 131.25, "land"], ["서해", 36.2, 124.1, "sea"], ["동해", 38.6, 130.2, "sea"],
     ["남해", 34.0, 128.3, "sea"], ["울릉도", 37.74, 130.87, "isle"], ["독도", 37.45, 131.87, "isle"],
   ];
   // 아이가 잘 아는 곳 [이름, 위도, 경도]: 서울역, 송도 포스코타워, 수지 동천역
@@ -179,38 +182,25 @@
     const paths = Object.entries(MAP.paths).map(([k, d]) => `<path class="sky-land ${k}" d="${d}"/>`).join("");
     return `
       <div class="sky-popup" role="dialog" aria-modal="true" aria-labelledby="sky-title">
-        <div class="sky-head">
-          <div>
-            <h2 id="sky-title">🗺️ 지금 우리 하늘</h2>
-            <p class="sky-status" aria-live="polite">비행기를 찾고 있어요…</p>
+        <h2 id="sky-title" class="sr-only">지금 우리 하늘</h2>
+        <div class="sky-map">
+          <svg class="sky-base" aria-hidden="true">${paths}<g class="sky-trail"></g></svg>
+          <div class="sky-labels" aria-hidden="true"></div>
+          <div class="sky-planes"></div>
+          <div class="sky-homes" aria-hidden="true"></div>
+        </div>
+        <div class="sky-top">
+          <div class="sky-views" role="group" aria-label="지도 크게 보기">
+            ${VIEWS.map((v, i) => `<button type="button" class="sky-view" data-view="${i}">${v[0]}</button>`).join("")}
           </div>
           <button type="button" class="sky-close">✕ 닫기</button>
         </div>
-        <div class="sky-body">
-          <div class="sky-left">
-            <div class="sky-views" role="group" aria-label="지도 크게 보기">
-              ${VIEWS.map((v, i) => `<button type="button" class="sky-view" data-view="${i}">${v[0]}</button>`).join("")}
-            </div>
-            <div class="sky-mapbox">
-              <div class="sky-frame">
-                <div class="sky-map">
-                  <svg class="sky-base" viewBox="0 0 1000 1000" aria-hidden="true">${paths}<g class="sky-trail"></g></svg>
-                  <div class="sky-labels" aria-hidden="true"></div>
-                  <div class="sky-planes"></div>
-                  <div class="sky-homes" aria-hidden="true"></div>
-                </div>
-                <div class="sky-zoom">
-                  <button type="button" class="sky-in" aria-label="지도 크게">+</button>
-                  <button type="button" class="sky-out" aria-label="지도 작게">−</button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="sky-side">
-            <div class="sky-card" aria-live="polite"></div>
-            <ul class="sky-legend" aria-label="항공사별 비행기 수"></ul>
-          </div>
+        <div class="sky-zoom">
+          <button type="button" class="sky-in" aria-label="지도 크게">+</button>
+          <button type="button" class="sky-out" aria-label="지도 작게">−</button>
         </div>
+        <p class="sky-status" aria-live="polite">비행기를 찾고 있어요…</p>
+        <div class="sky-card" aria-live="polite" hidden></div>
         <a class="sky-about" href="credits.html" target="_blank" rel="noopener" aria-label="자료와 사진 출처">ⓘ</a>
         <!-- 출처 줄은 가려 둠(아이 한 명이 보는 화면). 널리 공개할 때는 hidden 을 지우면 다시 보임 -->
         <p class="sky-source" hidden>비행기 위치: <a class="sky-from" href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>
@@ -222,8 +212,8 @@
 
   function place(el, pos) {
     const v = ui.box;
-    el.style.left = `${(pos.x - v.x) / v.size * 100}%`;
-    el.style.top = `${(pos.y - v.y) / v.size * 100}%`;
+    el.style.left = `${(pos.x - v.x) / v.w * 100}%`;
+    el.style.top = `${(pos.y - v.y) / v.h * 100}%`;
   }
 
   // ───────── 이름표: 글자끼리 겹치지 않게 가까운 빈자리를 찾아 줌 ─────────
@@ -272,20 +262,34 @@
     return null;
   }
 
-  function layoutLabels() {
+  // 지도 위에 띄운 것(버튼, 정보 카드 등)이 지도에서 차지하는 자리. 열릴 때의 크기 변화 효과와 상관없게 잼
+  function areaOf(el) {
+    let l = 0;
+    let t = 0;
+    for (let e = el; e && !e.classList.contains("sky-popup"); e = e.offsetParent) { l += e.offsetLeft; t += e.offsetTop; }
+    return { l, t, r: l + el.offsetWidth, b: t + el.offsetHeight };
+  }
+
+  const mapSize = () => {
     const map = ui.root.querySelector(".sky-map");
-    const W = map.clientWidth;
-    const H = map.clientHeight;
-    map.style.setProperty("--scale", clamp(W / 600, 0.6, 1.15).toFixed(2)); // 지도가 작으면 비행기도 같은 비율로 작게
-    const { x, y, size } = ui.box;
+    return { map, W: map.clientWidth, H: map.clientHeight };
+  };
+
+  function layoutLabels() {
+    if (!ui.box || !ui.labels) return;
+    const { map, W, H } = mapSize();
+    map.style.setProperty("--scale", clamp(Math.min(W, H) / 700, 0.65, 1.15).toFixed(2)); // 지도가 작으면 비행기도 같은 비율로 작게
+    const { x, y, w } = ui.box;
+    const unit = w / W;
     const items = ui.labels.map((label) => {
-      const ax = (label.pos.x - x) / size * W;
-      const ay = (label.pos.y - y) / size * H;
+      const ax = (label.pos.x - x) / unit;
+      const ay = (label.pos.y - y) / unit;
       return { label, ax, ay, seen: ax >= 0 && ax <= W && ay >= 0 && ay <= H };
     });
-    // 점과 + − 버튼 자리는 비워 둠
+    // 점과 지도 위에 띄운 것들의 자리는 비워 둠
     const used = items.filter((it) => it.label.mark && it.seen).map((it) => ({ l: it.ax - 5, t: it.ay - 5, r: it.ax + 5, b: it.ay + 5 }));
-    used.push({ l: W - 68, t: H - 126, r: W, b: H });
+    ui.root.querySelectorAll(".sky-view, .sky-close, .sky-zoom, .sky-status, .sky-card:not([hidden]), .sky-about")
+      .forEach((el) => used.push(areaOf(el)));
     const leads = new Map();
     items.forEach(({ label, ax, ay, seen }) => {
       const { tag, mark, layer } = label;
@@ -309,17 +313,27 @@
   }
 
   // ───────── 지도 크게·작게·옮기기 ─────────
-  function setBox(x, y, size, view) {
-    const s = clamp(size, MIN_SIZE, FULL);
-    ui.box = { x: clamp(x, 0, FULL - s), y: clamp(y, 0, FULL - s), size: s };
-    ui.view = view;
-    ui.root.querySelector(".sky-base").setAttribute("viewBox", `${ui.box.x} ${ui.box.y} ${s} ${s}`);
-    ui.root.querySelectorAll(".sky-view").forEach((b, n) => b.setAttribute("aria-pressed", String(n === view)));
-    ui.root.querySelector(".sky-in").disabled = s <= MIN_SIZE;
-    ui.root.querySelector(".sky-out").disabled = s >= FULL;
-    ui.root.querySelector(".sky-map").classList.toggle("zoomed", s < FULL);
+  // u = 화면 1px 이 지도 몇 단위인지 (클수록 넓게 보임)
+  function limits() {
+    const { W, H } = mapSize();
+    const full = Math.max(CORE.w / W, CORE.h / H);
+    const short = Math.min(W, H);
+    return { W, H, short, full, min: MIN_SPAN / short, max: Math.max(full * 1.35, WHOLE / short) };
+  }
 
-    const detail = s < DETAIL_SIZE;
+  function setCamera(cx, cy, unit, view) {
+    const lim = limits();
+    const u = clamp(unit, lim.min, lim.max);
+    const cam = { cx: clamp(cx, 80, 920), cy: clamp(cy, 80, 920), u, span: u * lim.short };
+    ui.cam = cam;
+    ui.view = view;
+    ui.box = { x: cam.cx - lim.W * u / 2, y: cam.cy - lim.H * u / 2, w: lim.W * u, h: lim.H * u };
+    ui.root.querySelector(".sky-base").setAttribute("viewBox", `${ui.box.x} ${ui.box.y} ${ui.box.w} ${ui.box.h}`);
+    ui.root.querySelectorAll(".sky-view").forEach((b, n) => b.setAttribute("aria-pressed", String(n === view)));
+    ui.root.querySelector(".sky-in").disabled = u <= lim.min * 1.001;
+    ui.root.querySelector(".sky-out").disabled = u >= lim.max * 0.999;
+
+    const detail = cam.span < DETAIL_SPAN;
     if (!ui.labels || ui.detail !== detail) buildLabels(detail);
     layoutLabels();
 
@@ -332,24 +346,48 @@
   }
 
   function setView(i) {
-    const [, lon, lat, size] = VIEWS[i];
+    if (!i) return setCamera(CORE.x + CORE.w / 2, CORE.y + CORE.h / 2, limits().full, 0);
+    const [, lon, lat, span] = VIEWS[i];
     const c = xy(lat, lon);
-    setBox(c.x - size / 2, c.y - size / 2, size, i);
+    return setCamera(c.x, c.y, span / limits().short, i);
   }
 
   // factor 배 크게. (fx, fy) = 그대로 있어야 할 곳 (지도 안의 0~1 위치)
   function zoom(factor, fx = 0.5, fy = 0.5) {
-    const { x, y, size } = ui.box;
-    const next = clamp(size / factor, MIN_SIZE, FULL);
-    if (next === size) return;
-    setBox(x + fx * (size - next), y + fy * (size - next), next, next === FULL ? 0 : -1);
+    const lim = limits();
+    const u = clamp(ui.cam.u / factor, lim.min, lim.max);
+    if (u === ui.cam.u) return;
+    const mx = ui.box.x + fx * ui.box.w;
+    const my = ui.box.y + fy * ui.box.h;
+    setCamera(mx + (0.5 - fx) * lim.W * u, my + (0.5 - fy) * lim.H * u, u, -1);
   }
 
   function pan(dx, dy) {
-    const { x, y, size } = ui.box;
-    if (size >= FULL || (!dx && !dy)) return;
-    const unit = size / ui.root.querySelector(".sky-map").clientWidth;
-    setBox(x - dx * unit, y - dy * unit, size, -1);
+    if (dx || dy) setCamera(ui.cam.cx - dx * ui.cam.u, ui.cam.cy - dy * ui.cam.u, ui.cam.u, -1);
+  }
+
+  // 태블릿을 돌리거나 창 크기가 바뀌면 같은 곳이 보이게 다시 맞춤
+  function refit() {
+    if (ui.view >= 0) setView(ui.view);
+    else setCamera(ui.cam.cx, ui.cam.cy, ui.cam.span / limits().short, -1);
+    showSelected();
+  }
+
+  // 고른 비행기가 정보 카드 밑에 숨으면 카드 옆(세로 화면은 위)으로 보이게 지도를 살짝 옮김
+  function showSelected() {
+    const p = ui.selected && ui.planes.get(ui.selected);
+    const card = ui.root.querySelector(".sky-card");
+    if (!p || card.hidden) return;
+    const pos = xy(p.lat, p.lon);
+    const px = (pos.x - ui.box.x) / ui.cam.u;
+    const py = (pos.y - ui.box.y) / ui.cam.u;
+    const c = areaOf(card);
+    const pad = 36;
+    if (px < c.l - pad || px > c.r + pad || py < c.t - pad || py > c.b + pad) return;
+    const wide = c.r - c.l > mapSize().W * 0.7; // 아래에 가로로 펼쳐진 카드
+    const dx = wide ? 0 : c.l - 60 - px;
+    const dy = wide ? c.t - 60 - py : 0;
+    setCamera(ui.cam.cx - dx * ui.cam.u, ui.cam.cy - dy * ui.cam.u, ui.cam.u, ui.view);
   }
 
   function bindGestures(map) {
@@ -463,7 +501,7 @@
     if (leg) {
       const [lat, lon] = lines[0][0];
       const o = xy(leg.from.lat, leg.from.lon);
-      if (o.x > -100 && o.x < FULL + 100 && o.y > -100 && o.y < FULL + 100 && km(leg.from, { lat, lon }) > 20) {
+      if (o.x > -700 && o.x < 1700 && o.y > -700 && o.y < 1700 && km(leg.from, { lat, lon }) > 20) {
         guesses.push([[leg.from.lat, leg.from.lon], [lat, lon]]);
       }
     }
@@ -494,19 +532,12 @@
       }
       el.setAttribute("aria-label", `${p.airline.name} ${p.number}`);
       el.style.setProperty("--airline", p.airline.color);
-      el.style.setProperty("--edge", edgeOf(p.airline));
       el.style.setProperty("--size", `${p.size}px`);
       el.style.setProperty("--z", 100 - p.size); // 작은 비행기가 큰 비행기에 가려지지 않게
       el.firstElementChild.style.transform = `rotate(${p.track || 0}deg)`;
       el.classList.toggle("on", p.hex === ui.selected);
       place(el, xy(p.lat, p.lon));
     });
-
-    const count = {};
-    list.forEach((p) => { (count[p.airline.name] ||= { n: 0, airline: p.airline }).n++; });
-    const legend = Object.entries(count).sort((a, b) => b[1].n - a[1].n)
-      .map(([name, c]) => `<li><i style="background:${c.airline.color};border-color:${edgeOf(c.airline)}"></i>${esc(name)} <b>${c.n}대</b></li>`).join("");
-    if (legend !== ui.legend) ui.root.querySelector(".sky-legend").innerHTML = ui.legend = legend;
   }
 
   // 3초마다 시간이 흔들리지 않게, 어림 시간은 1분 동안 그대로 둠
@@ -521,17 +552,16 @@
 
   // 내용이 바뀔 때만 다시 그림 (사진이 깜빡이지 않게)
   function showCard(html) {
-    if (html !== ui.card) ui.root.querySelector(".sky-card").innerHTML = ui.card = html;
+    if (html === ui.card) return;
+    const card = ui.root.querySelector(".sky-card");
+    card.innerHTML = ui.card = html;
+    card.hidden = !html;
+    layoutLabels(); // 이름표가 카드를 피하게
   }
 
   function drawCard() {
     const p = ui.selected && ui.planes.get(ui.selected);
-    if (!p) {
-      showCard(`<p class="sky-hint"><span aria-hidden="true">👆</span>${ui.selected
-        ? "그 비행기는 지도에서 사라졌어요.<br>다른 비행기를 눌러 보세요!"
-        : "지도에서 비행기를<br>눌러 보세요!"}</p>`);
-      return;
-    }
+    if (!p) { showCard(""); return; }
     const known = routes.has(p.callsign);
     const leg = legOf(p);
     const wait = !known && !ui.routeError ? "찾는 중…" : "아직 몰라요";
@@ -560,16 +590,24 @@
     loadTrace(p);
     drawTrail();
     drawCard();
-    ui.root.querySelector(".sky-side").scrollTop = 0;
+    ui.root.querySelector(".sky-card").scrollTop = 0;
+    showSelected();
     try {
       await loadRoute(p.callsign);
     } catch (e) {
       if (ui === opened && ui.selected === hex) ui.routeError = true;
     }
-    if (ui === opened && ui.selected === hex) { drawTrail(); drawCard(); }
+    if (ui === opened && ui.selected === hex) { drawTrail(); drawCard(); showSelected(); }
   }
 
-  // 지도를 누른 곳에서 가장 가까운 비행기. 겹쳐 있으면 같은 곳을 다시 누를 때 다음 비행기
+  function deselect() {
+    ui.selected = null;
+    ui.markers.forEach((el) => el.classList.remove("on"));
+    drawTrail();
+    drawCard();
+  }
+
+  // 지도를 누른 곳에서 가장 가까운 비행기. 겹쳐 있으면 같은 곳을 다시 누를 때 다음 비행기. 빈 곳이면 선택을 풂
   function tap(e) {
     if (e.detail === 0) { // 키보드로 누름
       const b = e.target.closest(".sky-plane");
@@ -581,7 +619,7 @@
       const r = el.getBoundingClientRect();
       return { hex: el.dataset.hex, d: Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY) };
     }).filter((n) => n.d < 30).sort((a, b) => a.d - b.d);
-    if (!near.length) return;
+    if (!near.length) { if (ui.selected) deselect(); return; }
     const at = near.findIndex((n) => n.hex === ui.selected);
     select(near[(at + 1) % near.length].hex);
   }
@@ -606,6 +644,7 @@
       ui.root.querySelector(".sky-planes").style.setProperty("--glide", `${Math.min(interval, INTERVAL)}s`);
       remember(list, data.time);
       drawPlanes(list);
+      if (ui.selected && !ui.planes.has(ui.selected)) ui.selected = null; // 착륙했거나 지도를 벗어남
       drawTrail();
       drawCard();
       const from = ui.root.querySelector(".sky-from");
@@ -645,7 +684,7 @@
     document.body.appendChild(root);
     document.body.style.overflow = "hidden";
     ui = { root, planes: new Map(), markers: new Map(), traces: new Map(), history: new Map(), times: new Map(), selected: null, fails: 0, abort: new AbortController() };
-    ui.onSize = () => layoutLabels(); // 태블릿을 돌렸을 때
+    ui.onSize = () => refit(); // 태블릿을 돌렸을 때
     window.addEventListener("resize", ui.onSize);
     ui.onShow = () => { if (!document.hidden) refresh(); };
     ui.onKey = (e) => { if (e.key === "Escape") onClose(); };
