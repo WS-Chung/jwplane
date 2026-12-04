@@ -2,23 +2,28 @@
   "지금 우리 하늘" 지도에서 쓰는 한글 이름표
   - airlines: 무선 호출부호 앞 3글자 → 항공사. 여기에 없는 호출부호의 비행기는 지도에 나오지 않아요.
               항공사 이름이 바뀌거나 합쳐지면 이 표만 고치면 돼요.
-  - types   : 기종 코드 → [한글 이름, 이 페이지의 비행기 사진 id]
+  - types   : 기종 코드 → [한글 이름, 기종 묶음(사진 고를 때 씀)]
   - airports: 공항 코드(ICAO) → 한글 이름
 */
 window.SKY_INFO = {
   airlines: {
-    KAL: { name: "대한항공", code: "KE", color: "#1e88e5" },
-    AAR: { name: "아시아나항공", code: "OZ", color: "#8d4a2f" },
-    JJA: { name: "제주항공", code: "7C", color: "#f57c00" },
-    JNA: { name: "진에어", code: "LJ", color: "#689f38" },
-    TWB: { name: "트리니티항공(티웨이)", code: "TW", color: "#e53935" },
-    ABL: { name: "에어부산", code: "BX", color: "#3949ab" },
-    ASV: { name: "에어서울", code: "RS", color: "#00897b" },
-    ESR: { name: "이스타항공", code: "ZE", color: "#d81b60" },
-    EOK: { name: "에어로케이", code: "RF", color: "#b28704" },
-    APZ: { name: "에어프레미아", code: "YP", color: "#6a1b9a" },
-    PTA: { name: "파라타항공", code: "WE", color: "#0097a7" },
-    AIH: { name: "에어제타(화물)", code: "KJ", color: "#546e7a" },
+    // color: 지도 색, edge: 밝은 색일 때 두르는 진한 테두리
+    // photos: 기종 묶음 → 사진 ("@a380" = 이 페이지의 비행기 사진, 나머지 = images/liveries/○○.webp)
+    // main: 같은 기종 사진이 없을 때 보여 줄 그 항공사 사진 (도장이 맞는 것이 기종보다 중요)
+    KAL: { name: "대한항공", code: "KE", color: "#6fcdf5", edge: "#0b4a72", main: "@a330",
+      photos: { a220: "@a220", a321: "kal_a321", a330: "@a330", a380: "@a380", b737: "kal_b737", b747: "kal_b747", b777: "@b777", b787: "kal_b787" } },
+    AAR: { name: "아시아나항공", code: "OZ", color: "#cfa97c", edge: "#5a3d1f", main: "@a321",
+      photos: { a321: "@a321", a330: "aar_a330", a350: "@a350", a380: "aar_a380", b767: "@b767", b777: "aar_b777" } },
+    JJA: { name: "제주항공", code: "7C", color: "#fb8c00", main: "@b737", photos: { b737: "@b737" } },
+    JNA: { name: "진에어", code: "LJ", color: "#b4e61e", edge: "#3d5200", main: "jna_b737", photos: { b737: "jna_b737" } },
+    TWB: { name: "트리니티항공(티웨이)", code: "TW", color: "#e53935", main: "twb_b737", photos: { b737: "twb_b737" } },
+    ABL: { name: "에어부산", code: "BX", color: "#1a237e", main: "abl_a321", photos: { a321: "abl_a321" } },
+    ASV: { name: "에어서울", code: "RS", color: "#2e7d32", main: "asv_a321", photos: { a321: "asv_a321" } },
+    ESR: { name: "이스타항공", code: "ZE", color: "#f06292", main: "esr_b737", photos: { b737: "esr_b737" } },
+    EOK: { name: "에어로케이", code: "RF", color: "#212121", main: "eok_a320", photos: { a320: "eok_a320" } },
+    APZ: { name: "에어프레미아", code: "YP", color: "#8e24aa", main: "apz_b787", photos: { b787: "apz_b787" } },
+    PTA: { name: "파라타항공", code: "WE", color: "#fdd835", edge: "#6d5200" }, // 쓸 수 있는 사진을 아직 못 찾음
+    AIH: { name: "에어제타(화물)", code: "KJ", color: "#90a4ae", edge: "#37474f", main: "aih_b747", photos: { b747: "aih_b747" } },
   },
 
   types: {

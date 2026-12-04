@@ -1,8 +1,10 @@
 /*
   지금 우리 하늘: 대한민국 부근을 날고 있는 우리나라 항공사 비행기를 지도 팝업으로 보여 줘요.
   - 위치·기종: /api/flights (서버 함수)
+  - 지나온 길: /api/trace (서버 함수). 못 가져오면 지도를 연 뒤에 지난 곳만 그려요.
   - 출발지·도착지: Virtual Radar Server 공개 노선 자료 (CC0). 실제 오늘 노선과 다를 수 있어요.
   - 출발·도착 시간: 거리와 빠르기로 계산한 어림값 (공식 시간표가 아니에요)
+  - 지도 크게·작게: 마우스 휠, + − 버튼, 지도 위에서 두 손가락. 끌면 옮겨져요.
 */
 (function () {
   "use strict";
@@ -10,6 +12,12 @@
   const INFO = window.SKY_INFO;
   const MAP = window.SKY_MAP;
   const REFRESH_MS = 30000;
+  const TRACE_FRESH_MS = 5 * 60000;
+  const GAP_SEC = 180;      // 이보다 오래 신호가 없었던 곳은 점선
+  const FULL = 1000;        // 지도 전체의 한 변 (지도 단위)
+  const MIN_SIZE = 90;      // 가장 크게 봤을 때 한 변 (약 85km)
+  const DETAIL_SIZE = 700;  // 이보다 크게 보면 작은 공항 이름도 보임
+  const STEP = 1.6;         // + − 버튼 한 번에 커지는 비율
   // 노선 자료는 번호 앞의 0을 빼고 저장돼 있음 (KAL018 → KAL18)
   const ROUTE_URL = (callsign) => {
     const cs = callsign.replace(/^([A-Z]{3})0+(?=\d)/, "$1");
@@ -18,8 +26,8 @@
 
   // 지도 보기: [이름, 중심 경도, 중심 위도, 한 변의 길이(지도 단위 0~1000)]
   const VIEWS = [
-    ["전체", 127.8, 36.0, 1000],
-    ["서울 근처", 126.9, 37.3, 270],
+    ["전체", 127.8, 36.0, FULL],
+    ["인천 근처", 126.6, 37.35, 270],
     ["부산 근처", 128.7, 35.3, 300],
     ["제주 근처", 126.8, 33.7, 300],
   ];
@@ -47,7 +55,9 @@
   let ui = null; // 팝업이 열려 있을 때만 값이 있음
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   const xy = (lat, lon) => ({ x: (lon - MAP.w) * MAP.k * MAP.scale, y: (MAP.n - lat) * MAP.scale });
+  const edgeOf = (airline) => airline.edge || "#fff"; // 밝은 색 비행기는 진한 테두리
 
   // ───────── 거리·방향 ─────────
   const rad = (d) => (d * Math.PI) / 180;
@@ -82,6 +92,11 @@
     }
     return best;
   }
+
+  const legOf = (p) => {
+    const list = routes.get(p.callsign);
+    return list ? matchLeg(list, p) : null;
+  };
 
   // 출발·도착 시간 어림: 거리 ÷ 빠르기 + 뜨고 내리는 데 걸리는 시간
   function estimate(leg, p) {
@@ -138,9 +153,25 @@
         airline,
         number: airline.code + m[2],
         typeName: type ? type[0] : f.type || "아직 몰라요",
-        photo: type ? type[1] : null,
+        family: type ? type[1] : null,
       };
     }).filter(Boolean);
+  }
+
+  // ───────── 비행기 사진: 항공사 도장이 맞는 것이 먼저, 기종이 같으면 더 좋음 ─────────
+  function photoHtml(p) {
+    const photos = p.airline.photos || {};
+    const cousin = { a320: "a321", a321: "a320" }[p.family];
+    const id = photos[p.family] || photos[cousin] || p.airline.main;
+    if (!id) {
+      return `<svg class="sky-noph" viewBox="0 0 24 24" aria-hidden="true" style="--airline:${p.airline.color};--edge:${edgeOf(p.airline)}"><path transform="rotate(90 12 12)" d="${PLANE_PATH}"/></svg>
+        <small>아직 사진이 없어요</small>`;
+    }
+    const alt = `${p.airline.name} 비행기 사진`;
+    const img = id.startsWith("@") // @ = 이 페이지의 비행기 사진, 나머지 = images/liveries
+      ? ui.planeImg(id.slice(1), { thumb: true, alt })
+      : `<img class="sky-livery" src="images/liveries/${id}.webp" alt="${alt}">`;
+    return `${img}<small>${alt}${photos[p.family] ? "" : " (기종은 다를 수 있어요)"}</small>`;
   }
 
   // ───────── 화면 ─────────
@@ -161,10 +192,16 @@
               ${VIEWS.map((v, i) => `<button type="button" class="sky-view" data-view="${i}">${v[0]}</button>`).join("")}
             </div>
             <div class="sky-mapbox">
-              <div class="sky-map">
-                <svg viewBox="0 0 1000 1000" aria-hidden="true">${paths}</svg>
-                <div class="sky-labels" aria-hidden="true"></div>
-                <div class="sky-planes"></div>
+              <div class="sky-frame">
+                <div class="sky-map">
+                  <svg class="sky-base" viewBox="0 0 1000 1000" aria-hidden="true">${paths}<g class="sky-trail"></g></svg>
+                  <div class="sky-labels" aria-hidden="true"></div>
+                  <div class="sky-planes"></div>
+                </div>
+                <div class="sky-zoom">
+                  <button type="button" class="sky-in" aria-label="지도 크게">+</button>
+                  <button type="button" class="sky-out" aria-label="지도 작게">−</button>
+                </div>
               </div>
             </div>
           </div>
@@ -174,8 +211,9 @@
           </div>
         </div>
         <p class="sky-source">비행기 위치: <a class="sky-from" href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>
+          · 지나온 길: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a>
           · 노선: <a href="https://github.com/vradarserver/standing-data" target="_blank" rel="noopener">Virtual Radar Server 공개 자료</a>
-          · 지도: Natural Earth</p>
+          · 지도: Natural Earth · <a href="credits.html" target="_blank" rel="noopener">사진 출처</a></p>
       </div>`;
   }
 
@@ -185,26 +223,36 @@
     el.style.top = `${(pos.y - v.y) / v.size * 100}%`;
   }
 
-  function setView(i) {
-    const [, lon, lat, size] = VIEWS[i];
-    const c = xy(lat, lon);
-    const lim = (n) => Math.max(0, Math.min(1000 - size, n - size / 2));
-    ui.view = i;
-    ui.box = { x: lim(c.x), y: lim(c.y), size };
-    ui.root.querySelector("svg").setAttribute("viewBox", `${ui.box.x} ${ui.box.y} ${size} ${size}`);
-    ui.root.querySelectorAll(".sky-view").forEach((b, n) => b.setAttribute("aria-pressed", String(n === i)));
-
+  // ───────── 지도 크게·작게·옮기기 ─────────
+  function buildLabels(detail) {
     const labels = ui.root.querySelector(".sky-labels");
     labels.innerHTML = "";
-    const add = (cls, html, la, lo) => {
-      const s = document.createElement("span");
-      s.className = cls;
-      s.innerHTML = html;
-      place(s, xy(la, lo));
-      labels.appendChild(s);
+    ui.detail = detail;
+    ui.labels = [];
+    const add = (cls, html, lat, lon) => {
+      const el = document.createElement("span");
+      el.className = cls;
+      el.innerHTML = html;
+      labels.appendChild(el);
+      ui.labels.push([el, xy(lat, lon)]);
     };
     PLACES.forEach(([t, la, lo, kind]) => add(`sky-place ${kind}`, t, la, lo));
-    AIRPORTS.filter((a) => i > 0 || a[3]).forEach(([t, la, lo, , left]) => add(`sky-airport${left ? " left" : ""}`, `<b>${t}</b>`, la, lo));
+    AIRPORTS.filter((a) => detail || a[3]).forEach(([t, la, lo, , left]) => add(`sky-airport${left ? " left" : ""}`, `<b>${t}</b>`, la, lo));
+  }
+
+  function setBox(x, y, size, view) {
+    const s = clamp(size, MIN_SIZE, FULL);
+    ui.box = { x: clamp(x, 0, FULL - s), y: clamp(y, 0, FULL - s), size: s };
+    ui.view = view;
+    ui.root.querySelector(".sky-base").setAttribute("viewBox", `${ui.box.x} ${ui.box.y} ${s} ${s}`);
+    ui.root.querySelectorAll(".sky-view").forEach((b, n) => b.setAttribute("aria-pressed", String(n === view)));
+    ui.root.querySelector(".sky-in").disabled = s <= MIN_SIZE;
+    ui.root.querySelector(".sky-out").disabled = s >= FULL;
+    ui.root.querySelector(".sky-map").classList.toggle("zoomed", s < FULL);
+
+    const detail = s < DETAIL_SIZE;
+    if (!ui.labels || ui.detail !== detail) buildLabels(detail);
+    ui.labels.forEach(([el, pos]) => place(el, pos));
 
     // 보기를 바꿀 때는 비행기가 미끄러지지 않고 바로 옮겨 감
     const layer = ui.root.querySelector(".sky-planes");
@@ -212,6 +260,157 @@
     ui.markers.forEach((el, hex) => { const p = ui.planes.get(hex); place(el, xy(p.lat, p.lon)); });
     void layer.offsetWidth;
     layer.classList.remove("jump");
+  }
+
+  function setView(i) {
+    const [, lon, lat, size] = VIEWS[i];
+    const c = xy(lat, lon);
+    setBox(c.x - size / 2, c.y - size / 2, size, i);
+  }
+
+  // factor 배 크게. (fx, fy) = 그대로 있어야 할 곳 (지도 안의 0~1 위치)
+  function zoom(factor, fx = 0.5, fy = 0.5) {
+    const { x, y, size } = ui.box;
+    const next = clamp(size / factor, MIN_SIZE, FULL);
+    if (next === size) return;
+    setBox(x + fx * (size - next), y + fy * (size - next), next, next === FULL ? 0 : -1);
+  }
+
+  function pan(dx, dy) {
+    const { x, y, size } = ui.box;
+    if (size >= FULL || (!dx && !dy)) return;
+    const unit = size / ui.root.querySelector(".sky-map").clientWidth;
+    setBox(x - dx * unit, y - dy * unit, size, -1);
+  }
+
+  function bindGestures(map) {
+    const fingers = new Map(); // pointerId → { x, y }
+    let start = null;
+    const spread = () => {
+      const [a, b] = [...fingers.values()];
+      return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    map.addEventListener("pointerdown", (e) => {
+      if (e.button > 0) return;
+      if (e.isPrimary) { fingers.clear(); ui.dragged = false; }
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      start = { x: e.clientX, y: e.clientY };
+      if (fingers.size > 1) ui.dragged = true;
+      try { map.setPointerCapture(e.pointerId); } catch (err) { /* 이미 떨어진 손가락 */ }
+    });
+    map.addEventListener("pointermove", (e) => {
+      const prev = fingers.get(e.pointerId);
+      if (!prev) return;
+      const now = { x: e.clientX, y: e.clientY };
+      if (fingers.size === 1) {
+        if (!ui.dragged && Math.hypot(now.x - start.x, now.y - start.y) < 8) return; // 살짝 떨린 것은 누르기
+        ui.dragged = true;
+        fingers.set(e.pointerId, now);
+        pan(now.x - prev.x, now.y - prev.y);
+      } else if (fingers.size === 2) {
+        const before = spread();
+        fingers.set(e.pointerId, now);
+        const after = spread();
+        const r = map.getBoundingClientRect();
+        if (before.d > 0) zoom(after.d / before.d, (after.x - r.left) / r.width, (after.y - r.top) / r.height);
+        pan(after.x - before.x, after.y - before.y);
+      }
+    });
+    const lift = (e) => {
+      fingers.delete(e.pointerId);
+      const rest = [...fingers.values()][0];
+      if (rest) start = { ...rest };
+    };
+    map.addEventListener("pointerup", lift);
+    map.addEventListener("pointercancel", lift);
+    map.addEventListener("wheel", (e) => {
+      e.preventDefault(); // 화면 전체가 아니라 지도만
+      const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const r = map.getBoundingClientRect();
+      zoom(Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0018)), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    }, { passive: false });
+    // 아이패드: 지도 위 두 손가락이 화면 전체를 키우지 않게
+    ["gesturestart", "gesturechange"].forEach((t) => map.addEventListener(t, (e) => e.preventDefault()));
+  }
+
+  // ───────── 지나온 길 ─────────
+  const traceKey = (p) => `${p.hex}-${p.callsign}`;
+
+  // 지도를 열어 둔 동안 본 위치를 모아 둠
+  function remember(list, time) {
+    list.forEach((p) => {
+      const key = traceKey(p);
+      const seen = ui.history.get(key) || [];
+      const t = time / 1000;
+      if (!seen.length || t > seen[seen.length - 1].t) seen.push({ t, lat: p.lat, lon: p.lon });
+      if (seen.length > 400) seen.shift();
+      ui.history.set(key, seen);
+    });
+  }
+
+  async function loadTrace(p) {
+    const key = traceKey(p);
+    const old = ui.traces.get(key);
+    if (old && (old.loading || (old.data && Date.now() - old.at < TRACE_FRESH_MS))) return;
+    const opened = ui;
+    const entry = { loading: true, data: old && old.data, at: 0 };
+    opened.traces.set(key, entry);
+    try {
+      const r = await fetch(`api/trace?hex=${encodeURIComponent(p.hex)}&callsign=${encodeURIComponent(p.callsign)}`, { signal: opened.abort.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      entry.data = await r.json();
+      entry.at = Date.now();
+    } catch (e) {
+      entry.failed = true;
+    }
+    entry.loading = false;
+    if (ui === opened) { drawTrail(); drawCard(); }
+  }
+
+  function drawTrail() {
+    const g = ui.root.querySelector(".sky-trail");
+    const p = ui.selected && ui.planes.get(ui.selected);
+    if (!p) { g.innerHTML = ""; return; }
+    const entry = ui.traces.get(traceKey(p));
+    const data = entry && entry.data;
+    const lines = data ? data.segments.map((s) => s.slice()) : [];
+
+    // 받아 온 길 뒤에, 지도를 열어 둔 동안 본 위치를 이어 붙임
+    let last = data && lines.length ? data.end : null;
+    (ui.history.get(traceKey(p)) || []).forEach((h) => {
+      if (data && h.t <= data.end) return;
+      if (last === null || h.t - last > GAP_SEC) lines.push([]);
+      lines[lines.length - 1].push([h.lat, h.lon]);
+      last = h.t;
+    });
+    if (!lines.length) { g.innerHTML = ""; return; }
+
+    // 점선: 신호가 끊긴 사이, 그리고 (지도 안에 있는) 출발 공항부터 처음 신호까지
+    const guesses = [];
+    for (let i = 1; i < lines.length; i++) guesses.push([lines[i - 1][lines[i - 1].length - 1], lines[i][0]]);
+    const leg = legOf(p);
+    if (leg) {
+      const [lat, lon] = lines[0][0];
+      const o = xy(leg.from.lat, leg.from.lon);
+      if (o.x > -100 && o.x < FULL + 100 && o.y > -100 && o.y < FULL + 100 && km(leg.from, { lat, lon }) > 20) {
+        guesses.push([[leg.from.lat, leg.from.lon], [lat, lon]]);
+      }
+    }
+    const d = (line) => line.map(([lat, lon], i) => { const q = xy(lat, lon); return `${i ? "L" : "M"}${q.x.toFixed(1)} ${q.y.toFixed(1)}`; }).join("");
+    const draw = (line, cls) => `<path class="${cls}" d="${d(line)}"/>`;
+    const solid = lines.filter((l) => l.length > 1);
+    g.setAttribute("style", `--airline:${p.airline.color};--edge:${edgeOf(p.airline)}`);
+    g.innerHTML = solid.map((l) => draw(l, "sky-way-edge")).join("") +
+      guesses.map((l) => draw(l, "sky-way-edge guess")).join("") +
+      solid.map((l) => draw(l, "sky-way")).join("") +
+      guesses.map((l) => draw(l, "sky-way guess")).join("");
+  }
+
+  function trailNote(p) {
+    const entry = ui.traces.get(traceKey(p));
+    if (!entry || (entry.loading && !entry.data)) return "지나온 길을 그리는 중…";
+    if (entry.data && entry.data.segments.length) return "지도의 선은 지나온 길, 점선은 어림한 길이에요.";
+    return "지나온 길을 다 가져오지 못했어요. 지도를 연 뒤에 지난 곳부터 그려요.";
   }
 
   function drawPlanes(list) {
@@ -231,15 +430,16 @@
       }
       el.setAttribute("aria-label", `${p.airline.name} ${p.number}`);
       el.style.setProperty("--airline", p.airline.color);
+      el.style.setProperty("--edge", edgeOf(p.airline));
       el.firstElementChild.style.transform = `rotate(${p.track || 0}deg)`;
       el.classList.toggle("on", p.hex === ui.selected);
       place(el, xy(p.lat, p.lon));
     });
 
     const count = {};
-    list.forEach((p) => { (count[p.airline.name] ||= { n: 0, color: p.airline.color }).n++; });
+    list.forEach((p) => { (count[p.airline.name] ||= { n: 0, airline: p.airline }).n++; });
     ui.root.querySelector(".sky-legend").innerHTML = Object.entries(count).sort((a, b) => b[1].n - a[1].n)
-      .map(([name, c]) => `<li><i style="background:${c.color}"></i>${esc(name)} <b>${c.n}대</b></li>`).join("");
+      .map(([name, c]) => `<li><i style="background:${c.airline.color};border-color:${edgeOf(c.airline)}"></i>${esc(name)} <b>${c.n}대</b></li>`).join("");
   }
 
   function drawCard() {
@@ -252,16 +452,13 @@
       return;
     }
     const known = routes.has(p.callsign);
-    const list = routes.get(p.callsign);
-    const leg = list ? matchLeg(list, p) : null;
+    const leg = legOf(p);
     const wait = !known && !ui.routeError ? "찾는 중…" : "아직 몰라요";
     const t = leg ? estimate(leg, p) : null;
     const row = (label, value, note = "") => `<div><dt>${label}${note}</dt><dd>${esc(value)}</dd></div>`;
     const about = ' <small>(어림)</small>';
     card.innerHTML = `
-      <div class="sky-photo">${p.photo
-        ? `${ui.planeImg(p.photo, { thumb: true, alt: `${p.typeName} 사진` })}<small>같은 종류 비행기 사진 (색깔은 다를 수 있어요)</small>`
-        : '<span class="sky-noph" aria-hidden="true">✈️</span>'}</div>
+      <div class="sky-photo">${photoHtml(p)}</div>
       <h3 style="--airline:${p.airline.color}">${esc(p.airline.name)} <span>${esc(p.number)}</span></h3>
       <dl>
         ${row("비행기 기체", p.typeName)}
@@ -272,23 +469,25 @@
         ${row("출발 시간", t ? koreanTime(t.depart) : wait, about)}
         ${row("도착 시간", t ? koreanTime(t.arrive) : wait, about)}
       </dl>
-      ${t ? '<p class="sky-note">시간은 거리와 빠르기로 계산한 한국 시간 어림값이에요.</p>' : ""}`;
+      <p class="sky-note">${trailNote(p)}${t ? "<br>시간은 거리와 빠르기로 계산한 한국 시간 어림값이에요." : ""}</p>`;
   }
 
   async function select(hex) {
     ui.selected = hex;
     ui.routeError = false;
     ui.markers.forEach((el, h) => el.classList.toggle("on", h === hex));
-    drawCard();
-    ui.root.querySelector(".sky-side").scrollTop = 0;
     const p = ui.planes.get(hex);
     const opened = ui;
+    loadTrace(p);
+    drawTrail();
+    drawCard();
+    ui.root.querySelector(".sky-side").scrollTop = 0;
     try {
       await loadRoute(p.callsign);
     } catch (e) {
       if (ui === opened && ui.selected === hex) ui.routeError = true;
     }
-    if (ui === opened && ui.selected === hex) drawCard();
+    if (ui === opened && ui.selected === hex) { drawTrail(); drawCard(); }
   }
 
   // 지도를 누른 곳에서 가장 가까운 비행기. 겹쳐 있으면 같은 곳을 다시 누를 때 다음 비행기
@@ -298,6 +497,7 @@
       if (b) select(b.dataset.hex);
       return;
     }
+    if (ui.dragged) return; // 끌었거나 두 손가락이었음
     const near = [...ui.markers.values()].map((el) => {
       const r = el.getBoundingClientRect();
       return { hex: el.dataset.hex, d: Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY) };
@@ -319,7 +519,9 @@
       const data = await r.json();
       if (ui !== opened) return;
       const list = toPlanes(data.flights);
+      remember(list, data.time);
       drawPlanes(list);
+      drawTrail();
       drawCard();
       const from = ui.root.querySelector(".sky-from");
       from.textContent = data.source;
@@ -355,13 +557,17 @@
     root.innerHTML = template();
     document.body.appendChild(root);
     document.body.style.overflow = "hidden";
-    ui = { root, planeImg, planes: new Map(), markers: new Map(), selected: null, abort: new AbortController() };
+    ui = { root, planeImg, planes: new Map(), markers: new Map(), traces: new Map(), history: new Map(), selected: null, abort: new AbortController() };
     ui.onShow = () => { if (!document.hidden) refresh(); };
     ui.onKey = (e) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("visibilitychange", ui.onShow);
     document.addEventListener("keydown", ui.onKey);
     root.querySelector(".sky-close").addEventListener("click", onClose);
-    root.querySelector(".sky-map").addEventListener("click", tap);
+    const map = root.querySelector(".sky-map");
+    map.addEventListener("click", tap);
+    bindGestures(map);
+    root.querySelector(".sky-in").addEventListener("click", () => zoom(STEP));
+    root.querySelector(".sky-out").addEventListener("click", () => zoom(1 / STEP));
     root.querySelectorAll(".sky-view").forEach((b) => b.addEventListener("click", () => setView(Number(b.dataset.view))));
     setView(0);
     drawCard();
