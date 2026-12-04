@@ -8,7 +8,7 @@
   - 출발지·도착지: Virtual Radar Server 공개 노선 자료 (CC0). 실제 오늘 노선과 다를 수 있어요.
   - 출발·도착 시간: 거리와 빠르기로 계산한 어림값 (공식 시간표가 아니에요. 아이가 보는 화면에는 설명을 적지 않음)
   - 지도가 팝업을 가득 채우고, 버튼과 비행기 정보는 지도 위에 띄움. 빈 곳을 누르면 선택이 풀려요.
-  - 지도 크게·작게: 마우스 휠, + − 버튼, 지도 위에서 두 손가락. 끌면 옮겨져요.
+  - 지도 크게·작게: 마우스 휠, 지도 위에서 두 손가락. 끌면 옮겨져요.
 */
 (function () {
   "use strict";
@@ -21,7 +21,6 @@
   const TRACE_FRESH_MS = 5 * 60000;
   const GAP_SEC = 180;      // 이보다 오래 신호가 없었던 곳은 이어 그림
   const GUESS_KM = 1500;    // 출발 공항에서 첫 신호까지가 이보다 가까울 때만 이어 그림
-  const STEP = 1.6;         // + − 버튼 한 번에 커지는 비율
   const MIN_SPAN = 90;      // 가장 크게 봤을 때 화면 짧은 쪽 (지도 단위, 약 85km)
   // "대한민국" 보기: 처음 열었을 때 화면에 꽉 차게 담는 범위와 가운데
   const HOME = { lat0: 33.0, lat1: 39.2, lon0: 124.0, lon1: 132.1, lat: 36.15, lon: 128.0 };
@@ -36,9 +35,9 @@
   // 지도 보기: [이름, 중심 경도, 중심 위도, 화면 짧은 쪽에 담을 길이(지도 단위)]. 대한민국은 HOME
   const VIEWS = [
     ["대한민국"],
-    ["인천 근처", 126.6, 37.35, 270],
-    ["부산 근처", 128.7, 35.3, 300],
-    ["제주 근처", 126.8, 33.7, 300],
+    ["인천", 126.6, 37.35, 270],
+    ["부산", 128.7, 35.3, 300],
+    ["제주도", 126.8, 33.7, 300],
   ];
   // [이름, 위도, 경도, 넓게 볼 때도 보이기, 글씨를 점 왼쪽에]
   const AIRPORTS = [
@@ -226,10 +225,6 @@
           </div>
           <button type="button" class="sky-close">✕ 닫기</button>
         </div>
-        <div class="sky-zoom">
-          <button type="button" class="sky-in" aria-label="지도 크게">+</button>
-          <button type="button" class="sky-out" aria-label="지도 작게">−</button>
-        </div>
         <p class="sky-status" aria-live="polite">비행기를 찾고 있어요…</p>
         <div class="sky-card" aria-live="polite" hidden></div>
         <a class="sky-about" href="credits.html" target="_blank" rel="noopener" aria-label="자료와 사진 출처">ⓘ</a>
@@ -335,7 +330,7 @@
     });
     // 점과 지도 위에 띄운 것들의 자리는 비워 둠
     const used = items.filter((it) => it.label.mark && it.seen).map((it) => ({ l: it.ax - 5, t: it.ay - 5, r: it.ax + 5, b: it.ay + 5 }));
-    ui.root.querySelectorAll(".sky-view, .sky-close, .sky-zoom, .sky-status, .sky-card:not([hidden]), .sky-about")
+    ui.root.querySelectorAll(".sky-view, .sky-close, .sky-status, .sky-card:not([hidden]), .sky-about")
       .forEach((el) => used.push(areaOf(el)));
     const leads = new Map();
     items.forEach(({ label, ax, ay, seen }) => {
@@ -388,8 +383,6 @@
     ui.box = { x: cam.cx - w / 2, y: cam.cy - h / 2, w, h };
     ui.root.querySelector(".sky-base").setAttribute("viewBox", `${ui.box.x} ${ui.box.y} ${w} ${h}`);
     ui.root.querySelectorAll(".sky-view").forEach((b, n) => b.setAttribute("aria-pressed", String(n === view)));
-    ui.root.querySelector(".sky-in").disabled = u <= lim.min * 1.001;
-    ui.root.querySelector(".sky-out").disabled = u >= lim.max * 0.999;
     // 지도가 작거나 아주 넓게 볼 때는 비행기도 같은 비율로 작게
     const scale = clamp(lim.short / 700, 0.65, 1.15) * clamp((lim.home * lim.short / cam.span) ** 0.2, 0.7, 1);
     ui.root.querySelector(".sky-map").style.setProperty("--scale", scale.toFixed(2));
@@ -841,8 +834,6 @@
     const map = root.querySelector(".sky-map");
     map.addEventListener("click", tap);
     bindGestures(map);
-    root.querySelector(".sky-in").addEventListener("click", () => zoom(STEP));
-    root.querySelector(".sky-out").addEventListener("click", () => zoom(1 / STEP));
     root.querySelectorAll(".sky-view").forEach((b) => b.addEventListener("click", () => setView(Number(b.dataset.view))));
     setView(0);
     drawCard();
