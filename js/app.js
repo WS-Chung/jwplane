@@ -1442,7 +1442,7 @@
   // 태블릿의 '뒤로'를 누르면 팝업만 닫히도록 방문 기록을 한 칸 넣어 둠
   document.getElementById("sky-btn").addEventListener("click", () => {
     history.pushState({ sky: true }, "");
-    window.SkyMap.open({ planeImg, onClose: () => { window.SkyMap.close(); history.back(); } });
+    window.SkyMap.open({ onClose: () => { window.SkyMap.close(); history.back(); } });
   });
   window.addEventListener("popstate", () => window.SkyMap.close());
 

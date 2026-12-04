@@ -3,7 +3,7 @@
   - 위치·기종: /api/flights (서버 함수)
   - 지나온 길: /api/trace (서버 함수). 못 가져오면 지도를 연 뒤에 지난 곳만 그려요.
   - 출발지·도착지: Virtual Radar Server 공개 노선 자료 (CC0). 실제 오늘 노선과 다를 수 있어요.
-  - 출발·도착 시간: 거리와 빠르기로 계산한 어림값 (공식 시간표가 아니에요)
+  - 출발·도착 시간: 거리와 빠르기로 계산한 어림값 (공식 시간표가 아니에요. 아이가 보는 화면에는 설명을 적지 않음)
   - 지도 크게·작게: 마우스 휠, + − 버튼, 지도 위에서 두 손가락. 끌면 옮겨져요.
   - 새로 고침: 서버가 알려 주는 간격 (보통 3초, 예비 제공처일 때는 1분)
 */
@@ -124,7 +124,7 @@
     const days = Math.round((Date.UTC(a.year, a.month - 1, a.day) - Date.UTC(b.year, b.month - 1, b.day)) / 86400000);
     const day = { "-1": "어제 ", 1: "내일 " }[days] || "";
     const h = a.hour % 12 || 12;
-    return `${day}${a.hour < 12 ? "오전" : "오후"} ${h}시${a.minute ? ` ${a.minute}분` : ""}쯤`;
+    return `${day}${a.hour < 12 ? "오전" : "오후"} ${h}시${a.minute ? ` ${a.minute}분` : ""}`;
   }
 
   function airportName(a) {
@@ -155,6 +155,7 @@
       return {
         ...f,
         airline,
+        prefix: m[1],
         number: airline.code + m[2],
         typeName: type ? type[0] : f.type || "아직 몰라요",
         family: type ? type[1] : null,
@@ -165,21 +166,12 @@
 
   // ───────── 비행기 사진: 항공사 도장이 맞는 것이 먼저, 기종이 같으면 더 좋음 ─────────
   function photoHtml(p) {
-    const photos = p.airline.photos || {};
+    const key = p.airline.borrow || p.prefix;
+    const owner = INFO.airlines[key];
+    const has = (family) => owner.photos.includes(family);
     const cousin = { a320: "a321", a321: "a320" }[p.family];
-    const id = photos[p.family] || photos[cousin] || p.airline.main;
-    if (!id) {
-      return `<svg class="sky-noph" viewBox="0 0 24 24" aria-hidden="true" style="--airline:${p.airline.color};--edge:${edgeOf(p.airline)}"><path transform="rotate(90 12 12)" d="${PLANE_PATH}"/></svg>
-        <small>아직 사진이 없어요</small>`;
-    }
-    const alt = `${p.airline.standIn || p.airline.name} 비행기 사진`;
-    const note = p.airline.standIn
-      ? `사진은 ${p.airline.standIn} 비행기로 대신했어요`
-      : `${alt}${photos[p.family] ? "" : " (기종은 다를 수 있어요)"}`;
-    const img = id.startsWith("@") // @ = 이 페이지의 비행기 사진, 나머지 = images/liveries
-      ? ui.planeImg(id.slice(1), { thumb: true, alt })
-      : `<img class="sky-livery" src="images/liveries/${id}.webp" alt="${alt}">`;
-    return `${img}<small>${note}</small>`;
+    const family = has(p.family) ? p.family : has(cousin) ? cousin : owner.main;
+    return `<img class="sky-livery" src="images/liveries/${key.toLowerCase()}_${family}.webp" alt="${p.airline.name} 비행기">`;
   }
 
   // ───────── 화면 ─────────
@@ -219,7 +211,9 @@
             <ul class="sky-legend" aria-label="항공사별 비행기 수"></ul>
           </div>
         </div>
-        <p class="sky-source">비행기 위치: <a class="sky-from" href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>
+        <a class="sky-about" href="credits.html" target="_blank" rel="noopener" aria-label="자료와 사진 출처">ⓘ</a>
+        <!-- 출처 줄은 가려 둠(아이 한 명이 보는 화면). 널리 공개할 때는 hidden 을 지우면 다시 보임 -->
+        <p class="sky-source" hidden>비행기 위치: <a class="sky-from" href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>
           · 지나온 길: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a>
           · 노선: <a href="https://github.com/vradarserver/standing-data" target="_blank" rel="noopener">Virtual Radar Server 공개 자료</a>
           · 지도: Natural Earth · <a href="credits.html" target="_blank" rel="noopener">사진 출처</a></p>
@@ -483,14 +477,6 @@
       guesses.map((l) => draw(l, "sky-way guess")).join("");
   }
 
-  function trailNote(p) {
-    const entry = ui.traces.get(traceKey(p));
-    if (!entry || (entry.loading && !entry.data)) return "지나온 길을 그리는 중…";
-    if (entry.data && entry.data.segments.length) return "지도의 선은 지나온 길, 점선은 어림한 길이에요.";
-    if (entry.limited) return "오늘은 지나온 길을 보는 횟수를 다 쓴 것 같아요. 지도를 연 뒤에 지난 곳부터 그려요.";
-    return "지나온 길을 다 가져오지 못했어요. 지도를 연 뒤에 지난 곳부터 그려요.";
-  }
-
   function drawPlanes(list) {
     const layer = ui.root.querySelector(".sky-planes");
     ui.planes = new Map(list.map((p) => [p.hex, p]));
@@ -550,8 +536,7 @@
     const leg = legOf(p);
     const wait = !known && !ui.routeError ? "찾는 중…" : "아직 몰라요";
     const t = leg ? timesFor(p, leg) : null;
-    const row = (label, value, note = "") => `<div><dt>${label}${note}</dt><dd>${esc(value)}</dd></div>`;
-    const about = ' <small>(어림)</small>';
+    const row = (label, value) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`;
     showCard(`
       <div class="sky-photo">${photoHtml(p)}</div>
       <h3 style="--airline:${p.airline.color}">${esc(p.airline.name)} <span>${esc(p.number)}</span></h3>
@@ -561,10 +546,9 @@
         ${row("편명", p.number)}
         ${row("출발지", leg ? airportName(leg.from) : wait)}
         ${row("도착지", leg ? airportName(leg.to) : wait)}
-        ${row("출발 시간", t ? koreanTime(t.depart) : wait, about)}
-        ${row("도착 시간", t ? koreanTime(t.arrive) : wait, about)}
-      </dl>
-      <p class="sky-note">${trailNote(p)}${t ? "<br>시간은 거리와 빠르기로 계산한 한국 시간 어림값이에요." : ""}</p>`);
+        ${row("출발 시간", t ? koreanTime(t.depart) : wait)}
+        ${row("도착 시간", t ? koreanTime(t.arrive) : wait)}
+      </dl>`);
   }
 
   async function select(hex) {
@@ -627,9 +611,7 @@
       const from = ui.root.querySelector(".sky-from");
       from.textContent = data.source;
       from.href = data.home;
-      const clock = new Date(data.time).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "numeric", minute: "2-digit" });
-      say((list.length ? `우리나라 비행기 ${list.length}대가 날고 있어요` : "지금은 보이는 우리나라 비행기가 없어요") +
-        ` · ${clock} 기준${interval > 30 ? " · 지금은 1분마다 새로 고쳐요" : ""}`);
+      say(list.length ? `우리나라 비행기 ${list.length}대가 날고 있어요` : "지금은 보이는 우리나라 비행기가 없어요");
       ui.fails = 0;
       wait = Math.max(500, interval * 1000 - (Date.now() - started));
     } catch (e) {
@@ -654,15 +636,15 @@
     ui = null;
   }
 
-  // planeImg: app.js의 비행기 사진 그리기, onClose: 닫기를 눌렀을 때 할 일
-  function open({ planeImg, onClose }) {
+  // onClose: 닫기를 눌렀을 때 할 일
+  function open({ onClose }) {
     close();
     const root = document.createElement("div");
     root.className = "sky-overlay";
     root.innerHTML = template();
     document.body.appendChild(root);
     document.body.style.overflow = "hidden";
-    ui = { root, planeImg, planes: new Map(), markers: new Map(), traces: new Map(), history: new Map(), times: new Map(), selected: null, fails: 0, abort: new AbortController() };
+    ui = { root, planes: new Map(), markers: new Map(), traces: new Map(), history: new Map(), times: new Map(), selected: null, fails: 0, abort: new AbortController() };
     ui.onSize = () => layoutLabels(); // 태블릿을 돌렸을 때
     window.addEventListener("resize", ui.onSize);
     ui.onShow = () => { if (!document.hidden) refresh(); };
