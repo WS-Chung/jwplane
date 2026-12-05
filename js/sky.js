@@ -65,9 +65,9 @@
        "M7 9.9a1.1 1.1 0 0 1 2.2 0v1.8a1.1 1.1 0 0 1-2.2 0z" +
        "M3.3 11.9a1.1 1.1 0 0 1 2.2 0v1.2a1.1 1.1 0 0 1-2.2 0z",
   };
-  // 엔진은 한 번 더 덧그려 살짝 어둡게 (색은 CSS의 .eng)
+  // 엔진도 기체와 같은 색 (윤곽이 튀어나와서 구분됨)
   const planeSvg = (engines) =>
-    `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLANE_BODY}"/><path d="${ENGINES[engines]}"/><path class="eng" d="${ENGINES[engines]}"/></svg>`;
+    `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLANE_BODY}"/><path d="${ENGINES[engines]}"/></svg>`;
   const FOUR_ENGINES = new Set(INFO.fourEngines);
 
   const routes = new Map(); // 호출부호 → 노선 (없으면 null)
