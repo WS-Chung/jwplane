@@ -55,8 +55,20 @@
   ];
   // 아이가 잘 아는 곳 [이름, 위도, 경도]: 서울역, 송도 포스코타워, 수지 동천역
   const HOMES = [["정우네 집", 37.5554, 126.9723], ["송도", 37.3894, 126.6442], ["수지", 37.3379, 127.1028]];
-  // 위(북쪽)를 보는 비행기 모양
-  const PLANE_PATH = "M12 1.5c.9 0 1.5 1.1 1.5 2.6V9l8.5 5v2.2l-8.5-2.7v4.8l2.4 1.8v1.7L12 20.7l-3.9 1.1v-1.7l2.4-1.8v-4.8L2 16.2V14l8.5-5V4.1c0-1.5.6-2.6 1.5-2.6z";
+  // 위(북쪽)를 보는 비행기 모양: 몸통(동체·날개·꼬리) + 엔진. 엔진은 날개 앞으로 튀어나와서 테두리 없이도 보임
+  const PLANE_BODY = "M12 1.5c.9 0 1.5 1.1 1.5 2.6V9l8.5 5v2.2l-8.5-2.7v4.8l2.4 1.8v1.7L12 20.7l-3.9 1.1v-1.7l2.4-1.8v-4.8L2 16.2V14l8.5-5V4.1c0-1.5.6-2.6 1.5-2.6z";
+  const ENGINES = {
+    2: "M15.4 10.2a1.2 1.2 0 0 1 2.4 0V12a1.2 1.2 0 0 1-2.4 0z" + // 날개마다 1개 (오른쪽, 왼쪽)
+       "M6.2 10.2a1.2 1.2 0 0 1 2.4 0V12a1.2 1.2 0 0 1-2.4 0z",
+    4: "M14.8 9.9a1.1 1.1 0 0 1 2.2 0v1.8a1.1 1.1 0 0 1-2.2 0z" + // 날개마다 2개: 안쪽이 조금 앞 (오른쪽 안·바깥, 왼쪽 안·바깥)
+       "M18.5 11.9a1.1 1.1 0 0 1 2.2 0v1.2a1.1 1.1 0 0 1-2.2 0z" +
+       "M7 9.9a1.1 1.1 0 0 1 2.2 0v1.8a1.1 1.1 0 0 1-2.2 0z" +
+       "M3.3 11.9a1.1 1.1 0 0 1 2.2 0v1.2a1.1 1.1 0 0 1-2.2 0z",
+  };
+  // 엔진은 한 번 더 덧그려 살짝 어둡게 (색은 CSS의 .eng)
+  const planeSvg = (engines) =>
+    `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLANE_BODY}"/><path d="${ENGINES[engines]}"/><path class="eng" d="${ENGINES[engines]}"/></svg>`;
+  const FOUR_ENGINES = new Set(INFO.fourEngines);
 
   const routes = new Map(); // 호출부호 → 노선 (없으면 null)
   let regionNames = null;
@@ -191,6 +203,7 @@
         typeName: type ? type[0] : f.type || "아직 몰라요",
         family: type ? type[1] : null,
         size: Math.round((type ? type[2] : 38) * SIZE_PER_M),
+        engines: FOUR_ENGINES.has(f.type) ? 4 : 2, // 모르는 기종은 2개
       };
     }).filter(Boolean);
   }
@@ -645,9 +658,12 @@
         el.type = "button";
         el.className = "sky-plane";
         el.dataset.hex = p.hex;
-        el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PLANE_PATH}"/></svg>`;
         ui.markers.set(p.hex, el);
         layer.appendChild(el);
+      }
+      if (el.dataset.engines !== String(p.engines)) { // 처음이거나, 나중에야 기종을 알게 된 경우
+        el.dataset.engines = p.engines;
+        el.innerHTML = planeSvg(p.engines);
       }
       el.setAttribute("aria-label", `${p.airline.name} ${p.number}`);
       el.style.setProperty("--airline", p.airline.color);
